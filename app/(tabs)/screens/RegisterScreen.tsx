@@ -80,17 +80,8 @@ export default function RegisterScreen({ navigation }: { navigation: DrawerNav }
 
       console.log('Usuario registrado en Firestore:', uid);
 
-      // Registro exitoso
-      Alert.alert(
-        '¡Registro Exitoso!',
-        `Bienvenido ${name}. Tu cuenta de administrador ha sido creada.`,
-        [
-          {
-            text: 'Continuar',
-            onPress: () => navigation.navigate('Login')
-          }
-        ]
-      );
+      navigation.navigate('Login')
+          
 
     } catch (error: any) {
       console.error('Error en registro:', error);

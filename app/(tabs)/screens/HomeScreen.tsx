@@ -1,3 +1,4 @@
+import { useAuth } from '@/contexts/AuthContext';
 import React from 'react';
 import { Alert, Image, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { CustomButton } from './CustomButton';
@@ -5,6 +6,7 @@ import { styles } from './styles';
 import type { DrawerNav } from './types';
 
 export default function HomeScreen({ navigation }: { navigation: DrawerNav }) {
+  const { user } = useAuth();
   const Cases = [
     { title: 'Juan tiene hambre', description: 'Juan lleva días sin poder comer, él tiene que comer.', image: "https://media.istockphoto.com/id/483691035/es/foto/ni%C3%B1o-de-brasil.jpg?s=612x612&w=0&k=20&c=nf_T3LnIgJKoP9TY2AsVYYeUJqd6zu6FbGKAVzfv8aI=" },
     { title: 'Lupita tiene frío', description: 'Lupita lleva varios días sin poder dormir ya que no cuenta con cobijas.', image: "https://www.shutterstock.com/shutterstock/photos/2251444137/display_1500/stock-photo-syrian-refugee-children-live-in-difficult-humanitarian-conditions-in-the-winter-which-caused-an-2251444137.jpg" },
@@ -23,7 +25,9 @@ export default function HomeScreen({ navigation }: { navigation: DrawerNav }) {
         />
         <View style={styles.headerInfo}>
           <Text style={styles.appName}>¡Aquí Estoy!</Text>
-          <Text style={styles.taglineText}>Tu ayuda transforma vidas</Text>
+          <Text style={styles.taglineText}>
+            {user ? `Hola, ${user.nombre} 👋` : 'Tu ayuda transforma vidas'}
+          </Text>
         </View>
         <TouchableOpacity onPress={() => navigation.openDrawer()} style={{ marginLeft: 10, padding: 5 }}>
           <Text style={styles.menuButtonText}>☰</Text>

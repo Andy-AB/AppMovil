@@ -1,7 +1,7 @@
+import { useAuth } from '@/contexts/AuthContext';
 import appFirebase from '@/hooks/credenciales';
 import { getAuth, signInWithEmailAndPassword } from 'firebase/auth';
-import { collection, getDocs, getFirestore, query, where } from 'firebase/firestore';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Text, TextInput, View } from 'react-native';
 import { CustomButton } from './CustomButton';
 import { styles } from './styles';
@@ -12,8 +12,16 @@ export default function LoginScreen({ navigation }: { navigation: DrawerNav }) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   
-  const db = getFirestore(appFirebase);
   const auth = getAuth(appFirebase);
+  const { user } = useAuth();
+
+  // Redirigir automáticamente si ya hay un usuario autenticado
+  useEffect(() => {
+    if (user) {
+      console.log('✅ [LOGIN] Usuario ya autenticado, redirigiendo a AppDrawer...');
+      navigation.navigate('AppDrawer');
+    }
+  }, [user, navigation]);
 
   const handleLogin = async () => {
     // Validaciones básicas
@@ -32,48 +40,25 @@ export default function LoginScreen({ navigation }: { navigation: DrawerNav }) {
     setLoading(true);
 
     try {
+      console.log('🔵 [LOGIN] Iniciando autenticación con email:', email);
+      
       // Autenticar con Firebase Authentication
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
-
-      // Buscar el usuario en Firestore
-      const usuariosRef = collection(db, 'usuarios');
-      const q = query(usuariosRef, where('email', '==', email));
-      const querySnapshot = await getDocs(q);
-
-      if (querySnapshot.empty) {
-        Alert.alert('Error', 'Usuario no encontrado en la base de datos');
-        await auth.signOut(); // Cerrar sesión si no existe en la BD
-        setLoading(false);
-        return;
-      }
-
-      // Obtener datos del usuario
-      const userData = querySnapshot.docs[0].data();
-
-      // Verificar si el usuario está activo
-      if (userData.status === 'suspendido') {
-        Alert.alert('Cuenta Suspendida', 'Tu cuenta ha sido suspendida. Contacta al administrador.');
-        await auth.signOut();
-        setLoading(false);
-        return;
-      }
-
-      // Login exitoso
-      console.log('Usuario autenticado:', {
-        uid: user.uid,
-        email: userData.email,
-        nombre: userData.nombre,
-        rol: userData.rol
-      });
-
+      await signInWithEmailAndPassword(auth, email, password);
+      console.log('✅ [LOGIN] Autenticación exitosa');
       
-          
-            
-        navigation.navigate('AppDrawer')
-          
-        
+      // El AuthContext se encargará de obtener los datos del usuario
+      // y la navegación se hará automáticamente con el useEffect
       
+      Alert.alert(
+        '¡Bienvenido!',
+        'Has iniciado sesión correctamente',
+        [
+          {
+            text: 'Continuar',
+            onPress: () => navigation.navigate('AppDrawer')
+          }
+        ]
+      );
 
     } catch (error: any) {
       console.error('Error en login:', error);
