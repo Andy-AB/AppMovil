@@ -28,10 +28,14 @@ export type CustomButtonProps = {
 export type DrawerNav = DrawerNavigationProp<ParamListBase>;
 
 export type PendingUser = {
-  id: number;
+  id: string;
   nombre: string;
+  apellido?: string;
   email: string;
+  telefono?: string;
+  rol?: string;
   ineUrl: string;
+  ineString: string;
   estado: string;
 };
 
@@ -43,17 +47,18 @@ export type Category = {
   icono?: string;
 };
 
-export type AuditLog = {
-  id: number;
+export interface AuditLog {
+  id: string;
   fecha: string;
   tipo: 'alta' | 'bloqueo' | 'caso_completado' | 'edicion' | 'eliminacion';
   usuario: string;
   descripcion: string;
   detalles?: string;
-};
+  adminUid?: string; // Nuevo campo para relacionar con el admin
+}
 
 export type CaseWithEvidence = {
-  id: number;
+  id: string;
   casoId: number;
   titulo: string;
   descripcion: string;
@@ -64,6 +69,9 @@ export type CaseWithEvidence = {
   fechaSubida: string;
   estado: 'pendiente' | 'aprobado' | 'rechazado';
   comentarioAdmin?: string;
+  montoRecaudado?: number;
+  urlFoto?: string;
+  creadorUid?: string;
 };
 
 export type Report = {

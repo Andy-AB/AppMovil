@@ -1,72 +1,33 @@
-import React, { useState } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import appFirebase from '@/hooks/credenciales';
+import { addDoc, collection, doc, getDocs, getFirestore, query, Timestamp, updateDoc, where } from 'firebase/firestore';
+import React, { useEffect, useState } from 'react';
 import {
-    Alert,
-    Dimensions,
-    FlatList,
-    Image,
-    Modal,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  FlatList,
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { CustomButton } from './CustomButton';
 import { styles as shared } from './styles';
 import type { CaseWithEvidence, DrawerNav } from './types';
 
+const db = getFirestore(appFirebase);
 const screenWidth = Dimensions.get('window').width;
 
 export default function CaseValidationScreen({ navigation }: { navigation: DrawerNav }) {
-  // Casos pendientes de validación con evidencias
-  const [cases, setCases] = useState<CaseWithEvidence[]>([
-    {
-      id: 1,
-      casoId: 45,
-      titulo: 'Donación de Alimentos - Familia López',
-      descripcion: 'Entrega de despensa básica para familia de 5 integrantes',
-      categoria: 'Alimentos',
-      solicitante: 'María López',
-      donante: 'Juan Pérez',
-      evidencias: [
-        'https://images.unsplash.com/photo-1488459716781-31db52582fe9?w=400',
-        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=400',
-      ],
-      fechaSubida: '2025-11-10 14:30:00',
-      estado: 'pendiente',
-    },
-    {
-      id: 2,
-      casoId: 46,
-      titulo: 'Ropa de Invierno para Niños',
-      descripcion: 'Entrega de chamarra, pantalones y zapatos',
-      categoria: 'Ropa',
-      solicitante: 'Ana Torres',
-      donante: 'Roberto Sánchez',
-      evidencias: [
-        'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?w=400',
-        'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=400',
-        'https://images.unsplash.com/photo-1467043237213-65f2da53396f?w=400',
-      ],
-      fechaSubida: '2025-11-10 12:15:00',
-      estado: 'pendiente',
-    },
-    {
-      id: 3,
-      casoId: 47,
-      titulo: 'Medicamentos para Tratamiento',
-      descripcion: 'Entrega de antibióticos y analgésicos recetados',
-      categoria: 'Salud',
-      solicitante: 'Carlos Ramírez',
-      donante: 'Dra. Patricia Gómez',
-      evidencias: [
-        'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=400',
-      ],
-      fechaSubida: '2025-11-09 16:45:00',
-      estado: 'pendiente',
-    },
-  ]);
+  const { user } = useAuth();
+  const [cases, setCases] = useState<CaseWithEvidence[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [procesando, setProcesando] = useState(false);
 
   const [selectedCase, setSelectedCase] = useState<CaseWithEvidence | null>(null);
   const [modalVisible, setModalVisible] = useState<boolean>(false);
@@ -74,6 +35,81 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
   const [selectedImageIndex, setSelectedImageIndex] = useState<number>(0);
   const [adminComment, setAdminComment] = useState<string>('');
   const [actionType, setActionType] = useState<'aprobar' | 'rechazar'>('aprobar');
+
+  // Cargar casos con estatus: false
+  useEffect(() => {
+    cargarCasosPendientes();
+  }, []);
+
+  const cargarCasosPendientes = async () => {
+    try {
+      console.log('🔵 [CASE_VALIDATION] Cargando casos pendientes...');
+      setLoading(true);
+      const casesRef = collection(db, 'cases');
+      const q = query(casesRef, where('estatus', '==', false));
+      const querySnapshot = await getDocs(q);
+
+      const casosPendientes: CaseWithEvidence[] = [];
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        
+        // Extraer información del creador
+        const creadorNombre = data.creador?.nombreCompleto || 'Usuario desconocido';
+        
+        casosPendientes.push({
+          id: docSnap.id,
+          casoId: data.montoMeta || 0,
+          titulo: data.titulo || 'Sin título',
+          descripcion: data.descripcion || 'Sin descripción',
+          categoria: Array.isArray(data.categorias) && data.categorias.length > 0 
+            ? data.categorias[0] 
+            : 'Sin categoría',
+          solicitante: creadorNombre,
+          donante: 'N/A', // No hay campo de donante en esta etapa
+          evidencias: Array.isArray(data.imagenes) ? data.imagenes : [],
+          fechaSubida: data.fechaCreacion?.toDate 
+            ? data.fechaCreacion.toDate().toISOString() 
+            : new Date().toISOString(),
+          estado: 'pendiente',
+          montoRecaudado: data.montoRecaudado || 0,
+          urlFoto: data.urlFoto || '',
+          creadorUid: data.creador?.uid || '',
+        });
+      });
+
+      console.log(`✅ [CASE_VALIDATION] ${casosPendientes.length} casos pendientes cargados`);
+      setCases(casosPendientes);
+    } catch (error) {
+      console.error('❌ [CASE_VALIDATION] Error al cargar casos pendientes:', error);
+      Alert.alert('Error', 'No se pudieron cargar los casos pendientes.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Crear registro de auditoría
+  const crearAuditLog = async (
+    caseId: string,
+    accion: 'Aprobación Caso' | 'Rechazo Caso',
+    caseTitle: string,
+    detalles: string
+  ) => {
+    try {
+      console.log('🔵 [CASE_VALIDATION] Creando registro de auditoría:', accion);
+      const auditRef = collection(db, 'audit_logs');
+      await addDoc(auditRef, {
+        accion,
+        adminNombre: user ? `${user.nombre} ${user.apellidos}` : 'Admin',
+        adminUid: user?.uid || 'unknown',
+        casoAfectadoId: caseId,
+        detalles: `${detalles} - Caso: "${caseTitle}" (ID: ${caseId})`,
+        fecha: Timestamp.now(),
+      });
+      console.log('✅ [CASE_VALIDATION] Registro de auditoría creado');
+    } catch (error) {
+      console.error('❌ [CASE_VALIDATION] Error al crear registro de auditoría:', error);
+    }
+  };
 
   // Filtrar solo casos pendientes
   const pendingCases = cases.filter((c) => c.estado === 'pendiente');
@@ -94,7 +130,7 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
   };
 
   // Procesar aprobación/rechazo
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!selectedCase) return;
 
     if (actionType === 'rechazar' && !adminComment.trim()) {
@@ -102,22 +138,78 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
       return;
     }
 
-    setCases((prev) =>
-      prev.map((c) =>
-        c.id === selectedCase.id
-          ? {
-              ...c,
-              estado: actionType === 'aprobar' ? 'aprobado' : 'rechazado',
-              comentarioAdmin: adminComment || undefined,
-            }
-          : c
-      )
-    );
-
     Alert.alert(
-      'Éxito',
-      `Caso ${actionType === 'aprobar' ? 'aprobado' : 'rechazado'} correctamente`,
-      [{ text: 'OK', onPress: () => setModalVisible(false) }]
+      'Confirmar Acción',
+      `¿Está seguro de ${actionType === 'aprobar' ? 'aprobar' : 'rechazar'} este caso?\n\nTítulo: ${selectedCase.titulo}`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Confirmar',
+          style: actionType === 'rechazar' ? 'destructive' : 'default',
+          onPress: async () => {
+            try {
+              console.log(`🔵 [CASE_VALIDATION] Iniciando ${actionType} del caso:`, selectedCase.id);
+              setProcesando(true);
+
+              // Actualizar el estatus del caso
+              const caseRef = doc(db, 'cases', selectedCase.id);
+              await updateDoc(caseRef, {
+                estatus: actionType === 'aprobar' ? true : false,
+                comentarioAdmin: adminComment || '',
+                fechaValidacion: Timestamp.now(),
+                adminValidadorUid: user?.uid || '',
+                adminValidadorNombre: user ? `${user.nombre} ${user.apellidos}` : '',
+              });
+              console.log(`✅ [CASE_VALIDATION] Caso ${actionType === 'aprobar' ? 'aprobado' : 'rechazado'}`);
+
+              // Crear registro de auditoría
+              await crearAuditLog(
+                selectedCase.id,
+                actionType === 'aprobar' ? 'Aprobación Caso' : 'Rechazo Caso',
+                selectedCase.titulo,
+                actionType === 'aprobar'
+                  ? `Caso aprobado correctamente. ${adminComment || 'Sin comentarios adicionales.'}`
+                  : `Caso rechazado. Motivo: ${adminComment}`
+              );
+
+              // Actualizar estado local
+              setCases((prev) =>
+                prev.map((c) =>
+                  c.id === selectedCase.id
+                    ? {
+                        ...c,
+                        estado: actionType === 'aprobar' ? 'aprobado' : 'rechazado',
+                        comentarioAdmin: adminComment || undefined,
+                      }
+                    : c
+                )
+              );
+
+              Alert.alert(
+                'Éxito',
+                `Caso "${selectedCase.titulo}" ${actionType === 'aprobar' ? 'aprobado' : 'rechazado'} correctamente`,
+                [
+                  {
+                    text: 'OK',
+                    onPress: () => {
+                      setModalVisible(false);
+                      setAdminComment('');
+                      // Recargar casos
+                      cargarCasosPendientes();
+                    },
+                  },
+                ]
+              );
+              console.log('✅ [CASE_VALIDATION] Proceso completado exitosamente');
+            } catch (error) {
+              console.error('❌ [CASE_VALIDATION] Error al procesar caso:', error);
+              Alert.alert('Error', 'No se pudo procesar la acción. Intente nuevamente.');
+            } finally {
+              setProcesando(false);
+            }
+          },
+        },
+      ]
     );
   };
 
@@ -142,7 +234,7 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
           <View style={[localStyles.badge, { backgroundColor: getCategoryColor(item.categoria) }]}>
             <Text style={localStyles.badgeText}>{item.categoria}</Text>
           </View>
-          <Text style={localStyles.caseId}>Caso #{item.casoId}</Text>
+          <Text style={localStyles.caseId}>Meta: ${item.casoId}</Text>
         </View>
       </View>
 
@@ -154,29 +246,50 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
         <Text style={localStyles.infoValue}>{item.solicitante}</Text>
       </View>
       <View style={localStyles.infoRow}>
-        <Text style={localStyles.infoLabel}>Donante:</Text>
-        <Text style={localStyles.infoValue}>{item.donante}</Text>
+        <Text style={localStyles.infoLabel}>Recaudado:</Text>
+        <Text style={localStyles.infoValue}>${item.montoRecaudado || 0}</Text>
       </View>
       <View style={localStyles.infoRow}>
         <Text style={localStyles.infoLabel}>Subido:</Text>
         <Text style={localStyles.infoValue}>{formatDate(item.fechaSubida)}</Text>
       </View>
 
-      {/* Evidencias (miniaturas) */}
-      <Text style={localStyles.evidenceTitle}>
-        Evidencias ({item.evidencias.length}):
-      </Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={localStyles.thumbnailScroll}>
-        {item.evidencias.map((uri, index) => (
+      {/* Foto del caso */}
+      {item.urlFoto && (
+        <>
+          <Text style={localStyles.evidenceTitle}>Foto del Caso:</Text>
           <TouchableOpacity
-            key={index}
-            onPress={() => openImageViewer(item, index)}
+            onPress={() => {
+              setSelectedCase(item);
+              setSelectedImageIndex(-1); // Usar -1 para la foto principal
+              setImageViewerVisible(true);
+            }}
             activeOpacity={0.8}
           >
-            <Image source={{ uri }} style={localStyles.thumbnail} />
+            <Image source={{ uri: item.urlFoto }} style={localStyles.mainPhoto} />
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+        </>
+      )}
+
+      {/* Evidencias (miniaturas) */}
+      {item.evidencias.length > 0 && (
+        <>
+          <Text style={localStyles.evidenceTitle}>
+            Evidencias ({item.evidencias.length}):
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={localStyles.thumbnailScroll}>
+            {item.evidencias.map((uri, index) => (
+              <TouchableOpacity
+                key={index}
+                onPress={() => openImageViewer(item, index)}
+                activeOpacity={0.8}
+              >
+                <Image source={{ uri }} style={localStyles.thumbnail} />
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </>
+      )}
 
       {/* Botones de acción */}
       <View style={localStyles.actionButtons}>
@@ -185,12 +298,14 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
           onPress={() => openConfirmationModal(item, 'aprobar')}
           color="#1ABC9C"
           style={{ flex: 1, marginRight: 10 }}
+          disabled={procesando}
         />
         <CustomButton
           title="❌ Rechazar"
           onPress={() => openConfirmationModal(item, 'rechazar')}
           color="#E74C3C"
           style={{ flex: 1 }}
+          disabled={procesando}
         />
       </View>
     </View>
@@ -203,6 +318,8 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
       Ropa: '#1ABC9C',
       Salud: '#3498DB',
       Educación: '#F39C12',
+      Vivienda: '#9B59B6',
+      Otro: '#95A5A6',
     };
     return colors[categoria] || '#95A5A6';
   };
@@ -216,24 +333,31 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
 
       <Text style={shared.screenTitle}>Validación de Casos</Text>
 
-      <View style={localStyles.contentWrapper}>
-        <Text style={localStyles.pendingCount}>
-          {pendingCases.length} {pendingCases.length === 1 ? 'caso pendiente' : 'casos pendientes'}
-        </Text>
+      {loading ? (
+        <View style={localStyles.loadingContainer}>
+          <ActivityIndicator size="large" color="#3498DB" />
+          <Text style={localStyles.loadingText}>Cargando casos...</Text>
+        </View>
+      ) : (
+        <View style={localStyles.contentWrapper}>
+          <Text style={localStyles.pendingCount}>
+            {pendingCases.length} {pendingCases.length === 1 ? 'caso pendiente' : 'casos pendientes'}
+          </Text>
 
-        <FlatList
-          data={pendingCases}
-          keyExtractor={(item) => item.id.toString()}
-          renderItem={renderCaseCard}
-          contentContainerStyle={{ paddingBottom: 20 }}
-          ListEmptyComponent={
-            <View style={localStyles.emptyContainer}>
-              <Text style={localStyles.emptyIcon}>✅</Text>
-              <Text style={localStyles.emptyText}>No hay casos pendientes de validación</Text>
-            </View>
-          }
-        />
-      </View>
+          <FlatList
+            data={pendingCases}
+            keyExtractor={(item) => item.id.toString()}
+            renderItem={renderCaseCard}
+            contentContainerStyle={{ paddingBottom: 20 }}
+            ListEmptyComponent={
+              <View style={localStyles.emptyContainer}>
+                <Text style={localStyles.emptyIcon}>✅</Text>
+                <Text style={localStyles.emptyText}>No hay casos pendientes de validación</Text>
+              </View>
+            }
+          />
+        </View>
+      )}
 
       {/* Modal de confirmación */}
       <Modal
@@ -259,8 +383,8 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
                   style={[shared.input, shared.textArea]}
                   placeholder={
                     actionType === 'aprobar'
-                      ? 'Ej: Evidencia verificada correctamente'
-                      : 'Ej: Las fotos no muestran claramente la entrega'
+                      ? 'Ej: Caso verificado correctamente'
+                      : 'Ej: La información proporcionada no es suficiente'
                   }
                   value={adminComment}
                   onChangeText={setAdminComment}
@@ -276,12 +400,14 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
                 onPress={() => setModalVisible(false)}
                 color="#95A5A6"
                 style={{ flex: 1, marginRight: 10 }}
+                disabled={procesando}
               />
               <CustomButton
                 title={actionType === 'aprobar' ? 'Aprobar' : 'Rechazar'}
                 onPress={handleSubmit}
                 color={actionType === 'aprobar' ? '#1ABC9C' : '#E74C3C'}
                 style={{ flex: 1 }}
+                disabled={procesando}
               />
             </View>
           </View>
@@ -307,18 +433,24 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
           {selectedCase && (
             <>
               <Image
-                source={{ uri: selectedCase.evidencias[selectedImageIndex] }}
+                source={{ 
+                  uri: selectedImageIndex === -1 
+                    ? selectedCase.urlFoto 
+                    : selectedCase.evidencias[selectedImageIndex] 
+                }}
                 style={localStyles.fullImage}
                 resizeMode="contain"
               />
               <View style={localStyles.imageCounter}>
                 <Text style={localStyles.imageCounterText}>
-                  {selectedImageIndex + 1} / {selectedCase.evidencias.length}
+                  {selectedImageIndex === -1 
+                    ? 'Foto Principal' 
+                    : `${selectedImageIndex + 1} / ${selectedCase.evidencias.length}`}
                 </Text>
               </View>
 
               {/* Navegación entre imágenes */}
-              {selectedCase.evidencias.length > 1 && (
+              {selectedCase.evidencias.length > 1 && selectedImageIndex !== -1 && (
                 <View style={localStyles.imageNavigation}>
                   <TouchableOpacity
                     onPress={() =>
@@ -348,11 +480,28 @@ export default function CaseValidationScreen({ navigation }: { navigation: Drawe
           )}
         </View>
       </Modal>
+
+      {procesando && (
+        <View style={localStyles.processingOverlay}>
+          <ActivityIndicator size="large" color="#fff" />
+          <Text style={localStyles.processingText}>Procesando...</Text>
+        </View>
+      )}
     </View>
   );
 }
 
 const localStyles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 10,
+    fontSize: 16,
+    color: '#7F8C8D',
+  },
   contentWrapper: {
     flex: 1,
     paddingHorizontal: 20,
@@ -430,6 +579,13 @@ const localStyles = StyleSheet.create({
     color: '#2C3E50',
     marginTop: 12,
     marginBottom: 8,
+  },
+  mainPhoto: {
+    width: '100%',
+    height: 200,
+    borderRadius: 8,
+    marginBottom: 12,
+    backgroundColor: '#F8F9FA',
   },
   thumbnailScroll: {
     marginBottom: 16,
@@ -543,5 +699,20 @@ const localStyles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  processingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  processingText: {
+    color: '#fff',
+    marginTop: 10,
+    fontSize: 16,
   },
 });
